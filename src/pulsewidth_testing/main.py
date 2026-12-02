@@ -47,12 +47,17 @@ POSITION_POLL_HZ = 20            # USB position polling rate (approximate)
 # Choose the smallest range that safely contains your photodiode output.
 PHOTODIODE_RANGE = "10Vpp"
 
-# KinesisMotor(scale="stage") requests physical units where the connected
-# actuator calibration is known (e.g. mm or degrees). If autodetection fails,
-# use scale="step" and set MOVE_TO in motor steps.
+# KinesisMotor(scale="stage") uses physical units when the actuator is
+# recognized: meters and m/s for a linear stage, degrees and deg/s for a
+# rotation stage. Replace these example values with points/speed safe for your
+# actuator. With scale="step", use steps and steps/s instead.
 STAGE_SCALE = "stage"
-#the units used here are 
-MOVE_TO = 1.0                    # destination in STAGE_SCALE units
+START_POSITION = 0.0             # example start position, in STAGE_SCALE units
+END_POSITION = 0.001             # example end position (1 mm for a linear stage)
+STAGE_MAX_VELOCITY = 0.0005      # example: 0.5 mm/s for a linear stage
+STAGE_ACCELERATION = 0.001       # example: 1 mm/s^2 for a linear stage
+MOVE_TIMEOUT_S = 60
+POSITION_TOLERANCE = 1e-6        # position units; used to detect a completed move
 
 # Optional position-output configuration. Recommended: configure TRIG 1 in
 # Thorlabs Kinesis GUI instead, then leave this False. In pylablib's KDC101
@@ -109,14 +114,16 @@ def convert_moku_file_to_utc_csv(moku_path: Path, utc_anchor_ns: int, output_pat
             ])
 
 
-def monitor_and_move(stage, stop_event: threading.Event, rows: list, errors: list):
-    """Command one absolute move and save timestamped position polls."""
+def monitor_scan(stage, stop_event: threading.Event, rows: list, errors: list):
+    """Move from START_POSITION to END_POSITION while saving position polls."""
     try:
-        # The call starts the move. Polling continues until the KDC101 reports
-        # that motion has ended, or the main logger run ends.
-        stage.move_to(MOVE_TO)
+        # The scan starts only after the logger is running. Speed/acceleration
+        # were set in main() before positioning at START_POSITION.
+        stage.move_to(END_POSITION)
 
         interval_s = 1.0 / POSITION_POLL_HZ
+        deadline = time.monotonic() + MOVE_TIMEOUT_S
+        moving_seen = False
         while not stop_event.is_set():
             # Bracket the USB query with monotonic times. The encoder position
             # was read somewhere inside this interval, not at an exact host time.
@@ -137,8 +144,15 @@ def monitor_and_move(stage, stop_event: threading.Event, rows: list, errors: lis
                 "moving": moving,
             })
 
-            if not moving:
+            moving_seen = moving_seen or moving
+            reached_end = abs(position - END_POSITION) <= POSITION_TOLERANCE
+            if (moving_seen and not moving) or reached_end:
                 break
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"Stage did not finish move to {END_POSITION} "
+                    f"within {MOVE_TIMEOUT_S} seconds"
+                )
             stop_event.wait(interval_s)
     except Exception as exc:  # report worker exceptions in the main thread
         errors.append(exc)
@@ -150,16 +164,21 @@ def main():
     manifest_path = OUTPUT_DIR / "run_metadata.json"
 
     stage = Thorlabs.KinesisMotor(KDC101_SERIAL, scale=STAGE_SCALE)
-    isHomed = stage.is_homed()
-    print("Is homed: ", isHomed)
-    units = stage.get_scale_units()
-    print("units: ", units)
     rows = []
     errors = []
     stop_event = threading.Event()
     worker = None
 
     try:
+        # Set the KDC101 velocity profile, then move to the scan start before
+        # starting Moku acquisition. The logged move is START_POSITION -> END_POSITION.
+        stage.setup_velocity(
+            max_velocity=STAGE_MAX_VELOCITY,
+            acceleration=STAGE_ACCELERATION,
+        )
+        stage.move_to(START_POSITION)
+        stage.wait_move(timeout=MOVE_TIMEOUT_S)
+
         with Datalogger(MOKU_ADDRESS, force_connect=True) as moku:
             # Photodiode voltage and KDC101 TTL position pulses are recorded
             # together on the Moku's two-channel sample clock.
@@ -207,7 +226,7 @@ def main():
             start_call_bracket_ns = mono_after_ns - mono_before_ns
 
             worker = threading.Thread(
-                target=monitor_and_move,
+                target=monitor_scan,
                 args=(stage, stop_event, rows, errors),
                 name="kdc101-position-poller",
                 daemon=True,
@@ -262,7 +281,11 @@ def main():
             "stage_serial": KDC101_SERIAL,
             "stage_scale": STAGE_SCALE,
             "stage_units": stage.get_scale_units(),
-            "move_to": MOVE_TO,
+            "scan_start_position": START_POSITION,
+            "scan_end_position": END_POSITION,
+            "stage_max_velocity": STAGE_MAX_VELOCITY,
+            "stage_acceleration": STAGE_ACCELERATION,
+            "move_timeout_s": MOVE_TIMEOUT_S,
             "position_poll_hz_requested": POSITION_POLL_HZ,
             "trigger_channel": "Moku Input 2",
         }
