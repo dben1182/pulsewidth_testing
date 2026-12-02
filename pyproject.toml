@@ -1,0 +1,26 @@
+[project]
+name = "pulsewidth-testing"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "AJ Horspool - LACE Computer", email = "ajhorspool@byu.edu" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    'numpy',
+    'moku',
+    "pylablib>=1.4.5",
+    "urllib3>=2.8.0",
+]
+
+[project.scripts]
+pulsewidth-testing = "pulsewidth_testing:main"
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14.0"]
+build-backend = "uv_build"
+
+
+[tool.uv]
+constraint-dependencies = ["pyqt5-qt5 <=5.15.2"]
