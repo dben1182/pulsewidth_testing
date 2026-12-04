@@ -12,6 +12,9 @@ dependencies = [
     'moku',
     "pylablib>=1.4.5",
     "urllib3>=2.8.0",
+    'matplotlib<3.11',
+    'pandas',
+    "scipy>=1.18.1",
 ]
 
 [project.scripts]

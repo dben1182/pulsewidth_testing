@@ -52,10 +52,11 @@ PHOTODIODE_RANGE = "10Vpp"
 # rotation stage. Replace these example values with points/speed safe for your
 # actuator. With scale="step", use steps and steps/s instead.
 STAGE_SCALE = "stage"
-START_POSITION = 0.0             # example start position, in STAGE_SCALE units
-END_POSITION = 0.001             # example end position (1 mm for a linear stage)
-STAGE_MAX_VELOCITY = 0.0005      # example: 0.5 mm/s for a linear stage
-STAGE_ACCELERATION = 0.001       # example: 1 mm/s^2 for a linear stage
+START_POSITION = 10.8e-3             # example start position, in STAGE_SCALE units
+END_POSITION = 9.8e-3             # example end position (1 mm for a linear stage)
+DELTA_POSITION = abs(END_POSITION - START_POSITION)
+STAGE_MAX_VELOCITY = DELTA_POSITION/RUN_SECONDS     # example: 0.5 mm/s for a linear stage
+STAGE_ACCELERATION = 0.1e-3       # example: 1 mm/s^2 for a linear stage
 MOVE_TIMEOUT_S = 60
 POSITION_TOLERANCE = 1e-6        # position units; used to detect a completed move
 
